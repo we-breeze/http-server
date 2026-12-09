@@ -159,6 +159,10 @@ clones that dependency using the `Clone` trait on each invocation. `&mut T` is n
 supported: shared mutable services should expose their own synchronization.
 There is no automatic matching by parameter name or type and no runtime lookup.
 
+Use `#[inject(dependency_name, with_ctx)]` for a request-bound service handle.
+The handler receives the result of `dependency.with_ctx(request.context())`.
+The registry still owns the shared service and its connections.
+
 Injected, authenticated, and header parameters can appear anywhere without occupying a path-capture position.
 Among the remaining parameters, path captures bind first in route order and must
 have the capture names. Scalars then bind query keys; one business struct binds

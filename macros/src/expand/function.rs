@@ -191,7 +191,12 @@ pub(super) fn marker(argument: &PatType, marker: &str) -> syn::Result<bool> {
     Ok(found)
 }
 
-pub(super) fn injection(argument: &PatType) -> syn::Result<Option<Ident>> {
+pub(super) struct Injection {
+    pub name: Ident,
+    pub with_ctx: bool,
+}
+
+pub(super) fn injection(argument: &PatType) -> syn::Result<Option<Injection>> {
     let mut dependency = None;
     for attr in argument
         .attrs
@@ -204,10 +209,26 @@ pub(super) fn injection(argument: &PatType) -> syn::Result<Option<Ident>> {
                 "specify exactly one #[inject(name)] per parameter",
             ));
         }
-        dependency =
-            Some(attr.parse_args::<Ident>().map_err(|_| {
-                syn::Error::new_spanned(attr, "expected #[inject(dependency_name)]")
-            })?);
+        let args = attr.parse_args_with(
+            syn::punctuated::Punctuated::<Ident, syn::Token![,]>::parse_terminated,
+        )?;
+        let args: Vec<_> = args.into_iter().collect();
+        dependency = Some(match args.as_slice() {
+            [name] => Injection {
+                name: name.clone(),
+                with_ctx: false,
+            },
+            [name, option] if option == "with_ctx" => Injection {
+                name: name.clone(),
+                with_ctx: true,
+            },
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    attr,
+                    "expected #[inject(name)] or #[inject(name, with_ctx)]",
+                ));
+            }
+        });
     }
     if dependency.is_some()
         && let Type::Reference(reference) = argument.ty.as_ref()

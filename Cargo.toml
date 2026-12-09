@@ -12,8 +12,8 @@ members = ["macros"]
 resolver = "3"
 
 [dependencies]
-brz-ctx = "0.1.0"
-brz-replay = { version = "0.1.4", optional = true, features = ["context"] }
+brz-ctx = "0.1.2"
+brz-replay = "0.1.7"
 brz-http-cors = "=0.0.6"
 brz-metrics = { package = "brz-metrics", version = "=0.0.13", optional = true }
 brz-io = { package = "brz-io", version = "0.0.8" }
@@ -45,7 +45,6 @@ http-body-util = { version = "0.1", optional = true }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [features]
-replay-observation = ["dep:brz-replay"]
 default = []
 hyper = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 macros = ["dep:http-server-macros", "dep:inventory"]

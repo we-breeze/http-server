@@ -24,4 +24,7 @@ jobs:
       - run: cargo clippy --workspace --locked --all-targets --no-default-features -- -D warnings
       - run: cargo test --workspace --locked --all-features
       - run: cargo test --workspace --locked --no-default-features
+      - run: cargo test --workspace --locked --all-features
+        env:
+          BRZ_REPLAY_TIMER_SOCKET: /traffic-e2e/replay/timer.sock
       - run: cargo test --workspace --locked --release --all-features

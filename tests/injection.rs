@@ -20,6 +20,34 @@ struct Store {
 }
 type StoreHandle = Arc<Store>;
 
+struct RequestStore<'a> {
+    store: &'a Store,
+    context: &'a brz_http_server::Context,
+}
+
+impl Store {
+    fn with_ctx<'a>(&'a self, context: &'a brz_http_server::Context) -> RequestStore<'a> {
+        RequestStore {
+            store: self,
+            context,
+        }
+    }
+}
+
+#[brz_http_server::get("/request-store", access = public)]
+async fn request_store(
+    #[inject(primary, with_ctx)] primary: RequestStore<'_>,
+    #[context] context: &brz_http_server::Context,
+) -> Text {
+    tokio::task::yield_now().await;
+    assert!(std::ptr::eq(primary.context, context));
+    Text(format!(
+        "{}:{}",
+        primary.store.name,
+        context.request_id().unwrap()
+    ))
+}
+
 struct CloneProbe(Arc<AtomicUsize>);
 impl Clone for CloneProbe {
     fn clone(&self) -> Self {
@@ -162,6 +190,12 @@ async fn dependencies_are_named_shared_and_borrowed_across_awaits() {
     let task = tokio::spawn(server.serve_until(async {
         let _ = rx.await;
     }));
+    let request_store = "GET /request-store HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n";
+    let first = request(address, request_store).await;
+    let second = request(address, request_store).await;
+    assert!(first.starts_with("primary:"));
+    assert!(second.starts_with("primary:"));
+    assert_ne!(first, second);
     for _ in 0..2 {
         assert_eq!(
             request(

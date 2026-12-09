@@ -108,27 +108,25 @@ where
 /// Builds an inbound context from a request method, target and headers.
 pub type RequestContextFactory = fn(&str, &str, &[crate::Header<'_>]) -> crate::Context;
 
-fn inbound_context(_headers: &[crate::Header<'_>]) -> crate::Context {
+fn inbound_context(headers: &[crate::Header<'_>]) -> crate::Context {
     let context = crate::Context::request();
-    #[cfg(feature = "replay-observation")]
-    if let Some(case) = _headers.iter().find(|header| {
-        header
-            .name
-            .eq_ignore_ascii_case(brz_replay::context::CASE_ID_HEADER)
-    }) {
+    if brz_replay::ENABLED
+        && let Some(case) = headers.iter().find(|header| {
+            header
+                .name
+                .eq_ignore_ascii_case(brz_replay::context::CASE_ID_HEADER)
+        })
+    {
         return brz_replay::context::for_case(&context, case.value).unwrap_or(context);
     }
     context
 }
 
 pub(crate) async fn in_request_context<T>(
-    _context: &crate::Context,
+    context: &crate::Context,
     future: impl Future<Output = T>,
 ) -> T {
-    #[cfg(feature = "replay-observation")]
-    return brz_replay::context::scope(_context, future).await;
-    #[cfg(not(feature = "replay-observation"))]
-    future.await
+    brz_replay::context::scope(context, future).await
 }
 
 /// Runtime limits and socket policy for one HTTP server.

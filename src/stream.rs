@@ -5,10 +5,7 @@ use futures_util::{Stream, StreamExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-#[cfg(feature = "replay-observation")]
 use brz_replay::context::spawn;
-#[cfg(not(feature = "replay-observation"))]
-use tokio::spawn;
 
 use crate::reply::{IntoHttpResponse, kind};
 use crate::{EphemeralBytesArena, Response, ResponseBody, StatusCode};
@@ -111,10 +108,13 @@ mod tests {
 
     use super::ResponseStream;
 
-    #[cfg(feature = "replay-observation")]
     #[tokio::test]
     async fn response_producer_retains_the_request_case() {
         use brz_replay::context::{Operation, for_case, scope};
+
+        if !brz_replay::ENABLED {
+            return;
+        }
 
         let case = brz_ctx::ContextId::new_v4().to_string();
         let context = for_case(&brz_ctx::Context::request(), case.as_bytes()).unwrap();
