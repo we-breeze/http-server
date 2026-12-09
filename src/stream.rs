@@ -5,6 +5,11 @@ use futures_util::{Stream, StreamExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
+#[cfg(feature = "replay-observation")]
+use brz_replay::context::spawn;
+#[cfg(not(feature = "replay-observation"))]
+use tokio::spawn;
+
 use crate::reply::{IntoHttpResponse, kind};
 use crate::{EphemeralBytesArena, Response, ResponseBody, StatusCode};
 
@@ -30,7 +35,7 @@ impl ResponseStream {
         // queue slot before polling upstream so a slow client applies backpressure.
         let (sender, receiver) = mpsc::channel(1);
         let (start, started) = oneshot::channel();
-        let producer = tokio::spawn(async move {
+        let producer = spawn(async move {
             if started.await.is_err() {
                 return;
             }
@@ -105,6 +110,29 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::ResponseStream;
+
+    #[cfg(feature = "replay-observation")]
+    #[tokio::test]
+    async fn response_producer_retains_the_request_case() {
+        use brz_replay::context::{Operation, for_case, scope};
+
+        let case = brz_ctx::ContextId::new_v4().to_string();
+        let context = for_case(&brz_ctx::Context::request(), case.as_bytes()).unwrap();
+        let upstream = stream::once(async move {
+            Ok::<_, std::io::Error>(bytes::Bytes::from(
+                Operation::current().unwrap().redis_prefix(),
+            ))
+        });
+        let mut response = scope(&context, async { ResponseStream::new(upstream) }).await;
+
+        assert!(Operation::current().is_none());
+        let metadata = response.next().await.unwrap().unwrap();
+        assert!(
+            metadata
+                .windows(case.len())
+                .any(|part| part == case.as_bytes())
+        );
+    }
 
     #[tokio::test]
     async fn producer_polls_only_after_start_and_queues_at_most_one_chunk() {
