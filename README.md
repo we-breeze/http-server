@@ -155,13 +155,14 @@ Initialize fallible or async dependencies before calling `handlers!`.
 Always mark injected parameters with `#[inject(dependency_name)]`. The parameter's
 local name is independent of the dependency name. `&T` borrows the stored value
 with normal Rust deref coercion (for example, `Arc<T>` to `&T`); an owned `T`
-clones that dependency using the `Clone` trait on each invocation. `&mut T` is not
+clones a dependency of the same type on each invocation. `&mut T` is not
 supported: shared mutable services should expose their own synchronization.
 There is no automatic matching by parameter name or type and no runtime lookup.
 
-Use `#[inject(dependency_name, with_ctx)]` for a request-bound service handle.
-The handler receives the result of `dependency.with_ctx(request.context())`.
-The registry still owns the shared service and its connections.
+Use the same `#[inject(dependency_name)]` for a request-bound service handle.
+An owned parameter implementing `ContextBinding` for the registered service
+receives the request's context. For example, `#[inject(mysql)] mysql: RequestMysql<'_>`
+borrows the registered MySQL service and uses its existing connections.
 
 Injected, authenticated, and header parameters can appear anywhere without occupying a path-capture position.
 Among the remaining parameters, path captures bind first in route order and must

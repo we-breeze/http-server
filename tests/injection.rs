@@ -25,18 +25,15 @@ struct RequestStore<'a> {
     context: &'a brz_http_server::Context,
 }
 
-impl Store {
-    fn with_ctx<'a>(&'a self, context: &'a brz_http_server::Context) -> RequestStore<'a> {
-        RequestStore {
-            store: self,
-            context,
-        }
+impl<'a> brz_http_server::ContextBinding<'a, Store> for RequestStore<'a> {
+    fn bind(store: &'a Store, context: &'a brz_http_server::Context) -> Self {
+        RequestStore { store, context }
     }
 }
 
 #[brz_http_server::get("/request-store", access = public)]
 async fn request_store(
-    #[inject(primary, with_ctx)] primary: RequestStore<'_>,
+    #[inject(primary)] primary: RequestStore<'_>,
     #[context] context: &brz_http_server::Context,
 ) -> Text {
     tokio::task::yield_now().await;

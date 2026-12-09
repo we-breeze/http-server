@@ -129,7 +129,7 @@ struct Parameter {
 
 enum ParameterSource {
     Context,
-    Injected(function::Injection),
+    Injected(Ident),
     Path(usize),
     Query {
         key: String,

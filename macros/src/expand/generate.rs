@@ -140,14 +140,16 @@ fn expand_parameter(parameter: &Parameter, server: &TokenStream2) -> TokenStream
     let failure = quote! { return __http_request.reject(#server::Rejection::new(#server::RejectionKind::#kind, #name, #input, error.to_string())); };
     match &parameter.source {
         ParameterSource::Context => quote! { let #ident: #ty = __http_request.context(); },
-        ParameterSource::Injected(injection) => {
-            let dependency = &injection.name;
-            if injection.with_ctx {
-                quote! { let #ident: #ty = self.__http_dependencies.#dependency.with_ctx(__http_request.context()); }
-            } else if matches!(ty, syn::Type::Reference(_)) {
+        ParameterSource::Injected(dependency) => {
+            if matches!(ty, syn::Type::Reference(_)) {
                 quote! { let #ident: #ty = &self.__http_dependencies.#dependency; }
             } else {
-                quote! { let #ident: #ty = ::core::clone::Clone::clone(&self.__http_dependencies.#dependency); }
+                quote! {
+                    let #ident: #ty = <#ty as #server::ContextBinding<'_, _>>::bind(
+                        &self.__http_dependencies.#dependency,
+                        __http_request.context(),
+                    );
+                }
             }
         }
         ParameterSource::Path(index) => {
