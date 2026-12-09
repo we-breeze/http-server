@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "brz-http-server"
-version = "0.0.36"
+version = "0.0.37"
 dependencies = [
  "brz-ctx",
  "brz-ds",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "brz-http-server-macros"
-version = "0.0.36"
+version = "0.0.37"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
