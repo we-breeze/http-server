@@ -209,26 +209,23 @@ pub(super) fn injection(argument: &PatType) -> syn::Result<Option<Injection>> {
                 "specify exactly one #[inject(name)] per parameter",
             ));
         }
-        let args = attr.parse_args_with(
-            syn::punctuated::Punctuated::<Ident, syn::Token![,]>::parse_terminated,
-        )?;
-        let args: Vec<_> = args.into_iter().collect();
-        dependency = Some(match args.as_slice() {
-            [name] => Injection {
-                name: name.clone(),
-                with_ctx: false,
-            },
-            [name, option] if option == "with_ctx" => Injection {
-                name: name.clone(),
-                with_ctx: true,
-            },
-            _ => {
-                return Err(syn::Error::new_spanned(
-                    attr,
-                    "expected #[inject(name)] or #[inject(name, with_ctx)]",
-                ));
-            }
-        });
+        let invalid = || {
+            syn::Error::new_spanned(
+                attr,
+                "expected #[inject(dependency_name)] or #[inject(dependency_name, with_ctx)]",
+            )
+        };
+        let mut args = attr
+            .parse_args_with(syn::punctuated::Punctuated::<Ident, syn::Token![,]>::parse_terminated)
+            .map_err(|_| invalid())?
+            .into_iter();
+        let name = args.next().ok_or_else(invalid)?;
+        let with_ctx = match args.next() {
+            None => false,
+            Some(option) if option == "with_ctx" && args.next().is_none() => true,
+            Some(_) => return Err(invalid()),
+        };
+        dependency = Some(Injection { name, with_ctx });
     }
     if dependency.is_some()
         && let Type::Reference(reference) = argument.ty.as_ref()
