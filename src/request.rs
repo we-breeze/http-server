@@ -1,6 +1,8 @@
-use std::net::SocketAddr;
+use std::{net::SocketAddr, sync::LazyLock};
 
-use crate::{EphemeralBytesArena, EphemeralBytesMut};
+use crate::{Context, EphemeralBytesArena, EphemeralBytesMut};
+
+static EMPTY_CONTEXT: LazyLock<Context> = LazyLock::new(Context::default);
 
 /// One parsed HTTP request, borrowing headers and an arena-backed body.
 ///
@@ -15,6 +17,7 @@ pub struct Request<'a> {
     body: brz_io::ReaderView<'a>,
     peer_addr: SocketAddr,
     response_arena: &'a EphemeralBytesArena,
+    context: Option<&'a Context>,
     #[cfg(feature = "api-log")]
     pub(crate) api_log_context: &'a crate::api_metrics::ApiLogContext,
     pub(crate) rejection_handler: crate::RejectionHandler,
@@ -37,9 +40,24 @@ impl<'a> Request<'a> {
             body: body.view(),
             peer_addr,
             response_arena,
+            context: None,
             #[cfg(feature = "api-log")]
             api_log_context,
             rejection_handler: crate::rejection::default_rejection,
+        }
+    }
+
+    pub(crate) fn with_context(mut self, context: &'a Context) -> Self {
+        self.context = Some(context);
+        self
+    }
+
+    /// Context created at the server's request boundary.
+    #[must_use]
+    pub fn context(&self) -> &'a Context {
+        match self.context {
+            Some(context) => context,
+            None => &EMPTY_CONTEXT,
         }
     }
 

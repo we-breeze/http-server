@@ -45,6 +45,7 @@ pub use api_metrics::ApiMetrics;
 
 pub use auth::{AuthFailure, AuthRequest, Authenticator, NoAuthenticator};
 pub use body::{Body, BodyError, Form, Multipart, Upload};
+pub use brz_ctx::Context;
 pub use brz_ds::{EphemeralBytes, EphemeralBytesArena, EphemeralBytesMut};
 pub use brz_http_cors::ResponseCors;
 pub use bytes::Bytes;
@@ -60,7 +61,7 @@ pub use reply::{Binary, Html, HttpResponse, IntoHttpResponse, Redirect, Text};
 pub use request::{Header, Request};
 pub use response::{HeaderBlock, HeaderBlockError, Response, ResponseBody, StatusCode};
 pub use router::Router;
-pub use server::{Handler, Server, ServerConfig};
+pub use server::{Handler, RequestContextFactory, Server, ServerConfig};
 pub use stream::ResponseStream;
 pub use upgrade::{Upgrade, UpgradeError, Upgraded};
 

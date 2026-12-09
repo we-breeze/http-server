@@ -128,6 +128,7 @@ struct Parameter {
 }
 
 enum ParameterSource {
+    Context,
     Injected(Ident),
     Path(usize),
     Query {
@@ -417,13 +418,16 @@ fn parse_endpoint(
         syn::visit_mut::VisitMut::visit_type_mut(&mut BindingLifetimes, &mut ty);
         let dependency = function::injection(argument)?;
         let header = function::header(argument, &pattern.ident)?;
-        let auth = function::authentication(argument)?;
-        let sources =
-            usize::from(dependency.is_some()) + usize::from(header.is_some()) + usize::from(auth);
+        let auth = function::marker(argument, "auth")?;
+        let context = function::marker(argument, "context")?;
+        let sources = usize::from(dependency.is_some())
+            + usize::from(header.is_some())
+            + usize::from(auth)
+            + usize::from(context);
         if sources > 1 {
             return Err(syn::Error::new_spanned(
                 argument,
-                "a parameter must use only one of #[auth], #[header], or #[inject]",
+                "a parameter must use only one of #[auth], #[header], #[inject], or #[context]",
             ));
         }
         if auth {
@@ -437,6 +441,8 @@ fn parse_endpoint(
         }
         let source = if auth {
             ParameterSource::Auth
+        } else if context {
+            ParameterSource::Context
         } else if let Some(name) = header {
             ParameterSource::Header {
                 name,
@@ -458,7 +464,10 @@ fn parse_endpoint(
     for parameter in &parameters {
         if matches!(
             parameter.source,
-            ParameterSource::Auth | ParameterSource::Header { .. } | ParameterSource::Injected(_)
+            ParameterSource::Auth
+                | ParameterSource::Context
+                | ParameterSource::Header { .. }
+                | ParameterSource::Injected(_)
         ) && captures.iter().any(|name| parameter.ident == name.as_str())
         {
             return Err(syn::Error::new_spanned(
@@ -473,6 +482,7 @@ fn parse_endpoint(
             !matches!(
                 parameter.source,
                 ParameterSource::Auth
+                    | ParameterSource::Context
                     | ParameterSource::Injected(_)
                     | ParameterSource::Header { .. }
             )
@@ -511,7 +521,8 @@ fn parse_endpoint(
         }
         if matches!(
             parameter.source,
-            ParameterSource::Injected(_)
+            ParameterSource::Context
+                | ParameterSource::Injected(_)
                 | ParameterSource::Header { .. }
                 | ParameterSource::Path(_)
         ) {

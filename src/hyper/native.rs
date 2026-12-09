@@ -124,6 +124,9 @@ impl<H: Handler<A>, A: Send + Sync + 'static> HandlerService<H, A> {
                     value: value.as_bytes(),
                 })
                 .collect();
+            let request_context = self
+                .config
+                .context_for(parts.method.as_str(), target, &headers);
             let mut request = Request::new(
                 parts.method.as_str(),
                 target,
@@ -133,7 +136,8 @@ impl<H: Handler<A>, A: Send + Sync + 'static> HandlerService<H, A> {
                 &self.config.arena,
                 #[cfg(feature = "api-log")]
                 observation.api_log_context(),
-            );
+            )
+            .with_context(&request_context);
             request.rejection_handler = self.config.rejection_handler;
             let mut response = if let Some(response) = self
                 .config
@@ -143,10 +147,11 @@ impl<H: Handler<A>, A: Send + Sync + 'static> HandlerService<H, A> {
             {
                 response
             } else {
-                let response = self
-                    .handler
-                    .call_prepared(request, &self.auth, &prepared)
-                    .await;
+                let response = crate::server::in_request_context(
+                    request.context(),
+                    self.handler.call_prepared(request, &self.auth, &prepared),
+                )
+                .await;
                 if let Some(cors) = &self.config.cors {
                     response.apply_cors(cors, request.header("origin"), &self.config.arena)
                 } else {

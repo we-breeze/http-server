@@ -241,17 +241,20 @@ where
         .view()
         .slice(head_len..inspection.total_len)
         .map_err(RequestFailure::Io)?;
+    let headers = &request_headers[..parsed.headers.len()];
+    let request_context = config.context_for(method, target, headers);
     let mut request = Request::new(
         method,
         target,
-        &request_headers[..parsed.headers.len()],
+        headers,
         input,
         peer_addr,
         &config.arena,
         #[cfg(feature = "api-log")]
         context.observation.api_log_context(),
     )
-    .with_body_view(body);
+    .with_body_view(body)
+    .with_context(&request_context);
     request.rejection_handler = config.rejection_handler;
     let origin = request.header("origin");
     let preflight = config
@@ -261,9 +264,11 @@ where
     let mut response = if let Some(response) = preflight {
         response
     } else {
-        let response = handler
-            .call_prepared(request, authenticator, &prepared)
-            .await;
+        let response = super::in_request_context(
+            request.context(),
+            handler.call_prepared(request, authenticator, &prepared),
+        )
+        .await;
         if let Some(cors) = &config.cors {
             response.apply_cors(cors, origin, &config.arena)
         } else {

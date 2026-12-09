@@ -105,6 +105,32 @@ where
     ) -> impl Future<Output = Response> + Send + 'a;
 }
 
+/// Builds an inbound context from a request method, target and headers.
+pub type RequestContextFactory = fn(&str, &str, &[crate::Header<'_>]) -> crate::Context;
+
+fn inbound_context(_headers: &[crate::Header<'_>]) -> crate::Context {
+    let context = crate::Context::request();
+    #[cfg(feature = "replay-observation")]
+    if let Some(case) = _headers.iter().find(|header| {
+        header
+            .name
+            .eq_ignore_ascii_case(brz_replay::context::CASE_ID_HEADER)
+    }) {
+        return brz_replay::context::for_case(&context, case.value).unwrap_or(context);
+    }
+    context
+}
+
+pub(crate) async fn in_request_context<T>(
+    _context: &crate::Context,
+    future: impl Future<Output = T>,
+) -> T {
+    #[cfg(feature = "replay-observation")]
+    return brz_replay::context::scope(_context, future).await;
+    #[cfg(not(feature = "replay-observation"))]
+    future.await
+}
+
 /// Runtime limits and socket policy for one HTTP server.
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
@@ -126,6 +152,8 @@ pub struct ServerConfig {
     pub export_cors_policy: bool,
     /// Application mapping for failed parameter bindings.
     pub rejection_handler: crate::RejectionHandler,
+    /// Application-specific context enrichment at the request boundary.
+    pub request_context: Option<RequestContextFactory>,
     /// Maximum simultaneously accepted TCP connections.
     pub max_connections: usize,
     /// Maximum bytes allowed before the complete HTTP request header is found.
@@ -163,6 +191,7 @@ impl ServerConfig {
             cors: None,
             export_cors_policy: false,
             rejection_handler: crate::rejection::default_rejection,
+            request_context: None,
             max_connections: 65_536,
             max_request_head_bytes: 32 * 1024,
             max_request_body_bytes: 8 * 1024 * 1024,
@@ -171,6 +200,18 @@ impl ServerConfig {
             shutdown_grace: Duration::from_secs(10),
             tcp_nodelay: true,
         }
+    }
+
+    pub(crate) fn context_for(
+        &self,
+        method: &str,
+        target: &str,
+        headers: &[crate::Header<'_>],
+    ) -> crate::Context {
+        self.request_context.map_or_else(
+            || inbound_context(headers),
+            |factory| factory(method, target, headers),
+        )
     }
 
     pub(crate) fn validate(&self) -> Result<()> {

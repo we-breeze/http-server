@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::net::SocketAddr;
 
-use crate::{EphemeralBytesArena, Header, Request, Response, StatusCode};
+use crate::{Context, EphemeralBytesArena, Header, Request, Response, StatusCode};
 
 /// Metadata made available to an [`Authenticator`].
 ///
@@ -15,6 +15,7 @@ pub struct AuthRequest<'a> {
     query: Option<&'a str>,
     headers: &'a [Header<'a>],
     peer_addr: SocketAddr,
+    context: &'a Context,
     #[cfg(feature = "api-log")]
     api_log_context: &'a crate::api_metrics::ApiLogContext,
 }
@@ -29,9 +30,16 @@ impl<'a> AuthRequest<'a> {
             query: request.query(),
             headers: request.headers(),
             peer_addr: request.peer_addr(),
+            context: request.context(),
             #[cfg(feature = "api-log")]
             api_log_context: request.api_log_context,
         }
+    }
+
+    /// Share the incoming request context with authentication dependencies.
+    #[must_use]
+    pub fn context(self) -> &'a Context {
+        self.context
     }
 
     /// HTTP method exactly as it appeared in the request line.

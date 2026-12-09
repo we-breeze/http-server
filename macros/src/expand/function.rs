@@ -72,6 +72,7 @@ fn expand(
         if let FnArg::Typed(argument) = argument {
             argument.attrs.retain(|attr| {
                 !attr.path().is_ident("auth")
+                    && !attr.path().is_ident("context")
                     && !attr.path().is_ident("inject")
                     && !attr.path().is_ident("header")
             });
@@ -166,21 +167,24 @@ pub(super) fn header(argument: &PatType, ident: &Ident) -> syn::Result<Option<Li
     Ok(name)
 }
 
-pub(super) fn authentication(argument: &PatType) -> syn::Result<bool> {
+pub(super) fn marker(argument: &PatType, marker: &str) -> syn::Result<bool> {
     let mut found = false;
     for attr in argument
         .attrs
         .iter()
-        .filter(|attr| attr.path().is_ident("auth"))
+        .filter(|attr| attr.path().is_ident(marker))
     {
         if found {
             return Err(syn::Error::new_spanned(
                 attr,
-                "specify exactly one #[auth] per parameter",
+                format!("specify exactly one #[{marker}] per parameter"),
             ));
         }
         if !matches!(attr.meta, syn::Meta::Path(_)) {
-            return Err(syn::Error::new_spanned(attr, "expected #[auth]"));
+            return Err(syn::Error::new_spanned(
+                attr,
+                format!("expected #[{marker}]"),
+            ));
         }
         found = true;
     }
