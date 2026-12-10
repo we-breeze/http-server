@@ -116,10 +116,52 @@ fn inbound_context(headers: &[crate::Header<'_>]) -> crate::Context {
                 .name
                 .eq_ignore_ascii_case(brz_replay::context::CASE_ID_HEADER)
         })
+        && let Ok(context) = brz_replay::context::for_case(&context, case.value)
     {
-        return brz_replay::context::for_case(&context, case.value).unwrap_or(context);
+        if let Some(timestamp) = headers.iter().find(|header| {
+            header
+                .name
+                .eq_ignore_ascii_case(brz_replay::clock::SOURCE_TIMESTAMP_HEADER)
+        }) {
+            return brz_replay::clock::with_source_timestamp(context, timestamp.value);
+        }
+        return context;
     }
     context
+}
+
+#[cfg(test)]
+mod inbound_context_tests {
+    use super::inbound_context;
+    use crate::Header;
+    use brz_replay::clock::{SOURCE_TIMESTAMP_HEADER, source_timestamp};
+    use brz_replay::context::CASE_ID_HEADER;
+
+    #[tokio::test]
+    async fn source_clock_requires_a_valid_replay_case() {
+        let timestamp = Header {
+            name: SOURCE_TIMESTAMP_HEADER,
+            value: b"2026-12-10T11:31:00Z",
+        };
+        let valid = Header {
+            name: CASE_ID_HEADER,
+            value: b"193e5b76-2139-4689-865d-2d381c4d8ca1",
+        };
+        let invalid = Header {
+            value: b"missing",
+            ..valid
+        };
+        for (headers, expected) in [
+            (vec![timestamp, valid], brz_replay::ENABLED),
+            (vec![timestamp, invalid], false),
+            (vec![timestamp], false),
+        ] {
+            let sampled = inbound_context(&headers)
+                .scope(async { source_timestamp() })
+                .await;
+            assert_eq!(sampled.is_some(), expected);
+        }
+    }
 }
 
 pub(crate) async fn in_request_context<T>(
