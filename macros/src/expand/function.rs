@@ -73,6 +73,7 @@ fn expand(
             argument.attrs.retain(|attr| {
                 !attr.path().is_ident("auth")
                     && !attr.path().is_ident("context")
+                    && !attr.path().is_ident("request")
                     && !attr.path().is_ident("inject")
                     && !attr.path().is_ident("header")
             });

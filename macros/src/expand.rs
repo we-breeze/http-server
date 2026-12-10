@@ -129,6 +129,7 @@ struct Parameter {
 
 enum ParameterSource {
     Context,
+    Request,
     Injected(Ident),
     Path(usize),
     Query {
@@ -420,14 +421,16 @@ fn parse_endpoint(
         let header = function::header(argument, &pattern.ident)?;
         let auth = function::marker(argument, "auth")?;
         let context = function::marker(argument, "context")?;
+        let request = function::marker(argument, "request")?;
         let sources = usize::from(dependency.is_some())
             + usize::from(header.is_some())
             + usize::from(auth)
-            + usize::from(context);
+            + usize::from(context)
+            + usize::from(request);
         if sources > 1 {
             return Err(syn::Error::new_spanned(
                 argument,
-                "a parameter must use only one of #[auth], #[header], #[inject], or #[context]",
+                "a parameter must use only one of #[auth], #[header], #[inject], #[context], or #[request]",
             ));
         }
         if auth {
@@ -443,6 +446,8 @@ fn parse_endpoint(
             ParameterSource::Auth
         } else if context {
             ParameterSource::Context
+        } else if request {
+            ParameterSource::Request
         } else if let Some(name) = header {
             ParameterSource::Header {
                 name,
@@ -466,13 +471,14 @@ fn parse_endpoint(
             parameter.source,
             ParameterSource::Auth
                 | ParameterSource::Context
+                | ParameterSource::Request
                 | ParameterSource::Header { .. }
                 | ParameterSource::Injected(_)
         ) && captures.iter().any(|name| parameter.ident == name.as_str())
         {
             return Err(syn::Error::new_spanned(
                 &parameter.ident,
-                "an auth, header, or injected parameter cannot also bind a path capture",
+                "a parameter with an explicit binding cannot also bind a path capture",
             ));
         }
     }
@@ -483,6 +489,7 @@ fn parse_endpoint(
                 parameter.source,
                 ParameterSource::Auth
                     | ParameterSource::Context
+                    | ParameterSource::Request
                     | ParameterSource::Injected(_)
                     | ParameterSource::Header { .. }
             )
@@ -522,6 +529,7 @@ fn parse_endpoint(
         if matches!(
             parameter.source,
             ParameterSource::Context
+                | ParameterSource::Request
                 | ParameterSource::Injected(_)
                 | ParameterSource::Header { .. }
                 | ParameterSource::Path(_)

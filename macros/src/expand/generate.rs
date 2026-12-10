@@ -140,6 +140,7 @@ fn expand_parameter(parameter: &Parameter, server: &TokenStream2) -> TokenStream
     let failure = quote! { return __http_request.reject(#server::Rejection::new(#server::RejectionKind::#kind, #name, #input, error.to_string())); };
     match &parameter.source {
         ParameterSource::Context => quote! { let #ident: #ty = __http_request.context(); },
+        ParameterSource::Request => quote! { let #ident: #ty = __http_request; },
         ParameterSource::Injected(dependency) => {
             if matches!(ty, syn::Type::Reference(_)) {
                 quote! { let #ident: #ty = &self.__http_dependencies.#dependency; }

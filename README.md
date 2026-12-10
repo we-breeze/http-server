@@ -171,6 +171,10 @@ the body. `#[header]` reads a header with the parameter's name (without a raw
 identifier's `r#` prefix); `#[header("x-api-key")]` specifies its name explicitly.
 Underscores remain underscores. `Option<T>` permits a missing header; `T` requires
 one. Repeated annotations and conflicting parameter sources are compile errors.
+Use `#[request] request: Request<'_>` when a handler needs the complete
+request, for example to inspect an open-ended family of headers in wire
+order. The parameter can be used alongside `#[inject(...)]`.
+
 The route-level `headers(...)` syntax is no longer supported. Route access defaults
 to `required`: it requires exactly one `#[auth] principal: T` parameter and injects
 an owned principal. `access = optional` requires `#[auth] principal: Option<T>`;

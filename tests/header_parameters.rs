@@ -1,6 +1,6 @@
 #![cfg(feature = "macros")]
 
-use brz_http_server::{Server, Text};
+use brz_http_server::{Request, Server, Text};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -18,6 +18,17 @@ async fn headers(
 ) -> Text {
     tokio::task::yield_now().await;
     Text(format!("{id}:{required}:{token:?}:{x_api_key:?}:{type:?}"))
+}
+
+#[brz_http_server::get("/all-headers/:id", access = public)]
+async fn all_headers(#[request] request: Request<'_>, id: u32) -> Text {
+    let values = request
+        .headers()
+        .iter()
+        .filter(|header| header.name.eq_ignore_ascii_case("x-proxy-header"))
+        .map(|header| std::str::from_utf8(header.value).unwrap())
+        .collect::<Vec<_>>();
+    Text(format!("{id}:{}", values.join(",")))
 }
 
 async fn request(address: std::net::SocketAddr, path: &str, headers: &str) -> String {
@@ -71,6 +82,17 @@ async fn header_attributes_bind_names_types_and_optional_values() {
         let response = request(address, "/headers/42?required=7", headers).await;
         assert!(response.starts_with("HTTP/1.1 400 "), "{response}");
     }
+    let response = request(
+        address,
+        "/all-headers/42",
+        "X-Proxy-Header: first\r\nx-proxy-header: second\r\n",
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+    assert_eq!(
+        response.split_once("\r\n\r\n").unwrap().1,
+        "42:first,second"
+    );
     tx.send(()).unwrap();
     task.await.unwrap().unwrap();
 }
