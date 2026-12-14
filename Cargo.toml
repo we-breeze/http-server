@@ -16,9 +16,9 @@ brz-ctx = "0.1.3"
 brz-replay = "0.1.16"
 brz-http-cors = "=0.0.6"
 brz-metrics = { package = "brz-metrics", version = "=0.0.13", optional = true }
-brz-io = { package = "brz-io", version = "0.0.8" }
-brz-json = { package = "brz-json", version = "0.0.11" }
-brz-ds = { package = "brz-ds", version = "0.0.7", default-features = false }
+brz-io = { package = "brz-io", version = "0.0.9" }
+brz-json = { package = "brz-json", version = "0.0.12" }
+brz-ds = { package = "brz-ds", version = "0.0.9", default-features = false }
 brz-http-router = "=0.1.4"
 bytes = "1"
 form_urlencoded = "1"
