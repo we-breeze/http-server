@@ -53,6 +53,18 @@ pub struct PreparedRoute<'p> {
 }
 
 impl<'p> PreparedRoute<'p> {
+    /// Whether a registered handler accepts the request method and path.
+    #[must_use]
+    pub fn is_matched(&self) -> bool {
+        self.target.is_some()
+    }
+
+    /// Methods registered for the matched path, even on a method mismatch.
+    #[must_use]
+    pub fn allowed_methods(&self) -> u16 {
+        self.allowed
+    }
+
     pub(crate) fn legacy(_path: &'p str, metric: Option<(usize, ApiMetrics)>) -> Self {
         Self {
             target: None,
