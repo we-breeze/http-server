@@ -47,30 +47,7 @@ impl<H: Handler<A>, A: Send + Sync + 'static> HandlerService<H, A> {
             body_limit,
         })
     }
-    /// Dispatch once, returning an untouched request on a route miss.
-    /// The hook runs only for local requests, before their body is read.
-    /// With fallback disabled, the local handler also renders route misses.
-    #[allow(clippy::result_large_err)] // A route miss transfers the request to the proxy without allocating.
-    pub async fn dispatch(
-        &self,
-        mut request: HttpRequest<Incoming>,
-        fallback: bool,
-        on_local: impl FnOnce(&mut http::HeaderMap) + Send,
-    ) -> Result<HttpResponse, HttpRequest<Incoming>> {
-        let uri = request.uri().clone();
-        let prepared = self.handler.prepare(uri.path(), request.method().as_str());
-        if fallback && !prepared.is_matched() {
-            return Err(request);
-        }
-        on_local(request.headers_mut());
-        Ok(self.handle(request, prepared).await)
-    }
-
-    async fn handle(
-        &self,
-        mut request: HttpRequest<Incoming>,
-        prepared: crate::__private::PreparedRoute<'_>,
-    ) -> HttpResponse {
+    async fn handle(&self, mut request: HttpRequest<Incoming>) -> HttpResponse {
         let upgrade = super::request_upgrade(&mut request);
         let peer = request
             .extensions()
@@ -90,7 +67,8 @@ impl<H: Handler<A>, A: Send + Sync + 'static> HandlerService<H, A> {
             );
         }
         let target = parts.uri.path_and_query().map_or("/", |p| p.as_str());
-
+        let path = parts.uri.path();
+        let prepared = self.handler.prepare(path, parts.method.as_str());
         let mut observation = crate::api_metrics::Observation::new();
         observation.matched(prepared.metrics());
         observation.set_api_log(prepared.api_log());
@@ -217,12 +195,7 @@ impl<H: Handler<A>, A: Send + Sync + 'static> Service<HttpRequest<Incoming>>
     type Future = Pin<Box<dyn Future<Output = Result<HttpResponse, Infallible>> + Send>>;
     fn call(&self, request: HttpRequest<Incoming>) -> Self::Future {
         let this = self.clone();
-        Box::pin(async move {
-            Ok(this
-                .dispatch(request, false, |_| {})
-                .await
-                .expect("fallback disabled"))
-        })
+        Box::pin(async move { Ok(this.handle(request).await) })
     }
 }
 fn convert(

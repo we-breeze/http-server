@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::route::RouteMatch;
 use crate::{
@@ -68,6 +68,46 @@ impl<A: Send + Sync + 'static> Router<A> {
 
     fn index(&self) -> &RouteIndex {
         self.index.get_or_init(|| RouteIndex::new(&self.routes))
+    }
+}
+
+impl<A: Send + Sync + 'static> Router<A> {
+    /// Checks the same method and path as dispatch, without running a handler.
+    #[must_use]
+    pub fn matches(&self, method: &str, path: &str) -> bool {
+        self.prepare(path, method).target.is_some()
+    }
+}
+
+// Share one immutable route index between the gateway and the HTTP listener.
+impl<A: Send + Sync + 'static> Handler<A> for Arc<Router<A>> {
+    fn register_metrics(&self) {
+        self.as_ref().register_metrics();
+    }
+    fn route_metrics(&self, path: &str, method: &str) -> Option<(usize, ApiMetrics)> {
+        Handler::route_metrics(self.as_ref(), path, method)
+    }
+    fn route_priority(&self, path: &str, method: &str) -> Option<usize> {
+        Handler::route_priority(self.as_ref(), path, method)
+    }
+    fn route_methods(&self, path: &str) -> u16 {
+        Handler::route_methods(self.as_ref(), path)
+    }
+    fn prepare<'p>(&self, path: &'p str, method: &str) -> PreparedRoute<'p> {
+        self.as_ref().prepare(path, method)
+    }
+    async fn call_prepared<'a>(
+        &'a self,
+        request: Request<'a>,
+        authenticator: &'a A,
+        prepared: &'a PreparedRoute<'_>,
+    ) -> Response {
+        self.as_ref()
+            .call_prepared(request, authenticator, prepared)
+            .await
+    }
+    async fn call(&self, request: Request<'_>, authenticator: &A) -> Response {
+        Handler::call(self.as_ref(), request, authenticator).await
     }
 }
 
