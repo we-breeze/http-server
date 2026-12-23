@@ -15,6 +15,8 @@ use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::{BodyExt, combinators::UnsyncBoxBody};
 pub use native::HandlerService;
+#[cfg(unix)]
+pub use runtime::serve_unix;
 pub use runtime::{Config, PeerAddr, serve};
 use std::{convert::Infallible, future::Future};
 #[doc(hidden)]

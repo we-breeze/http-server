@@ -18,7 +18,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     sync::{OwnedSemaphorePermit, Semaphore, watch},
     task::JoinSet,
 };
@@ -93,6 +93,67 @@ where
     B::Error: Into<BoxError>,
     F: Future<Output = ()>,
 {
+    let nodelay = config.tcp_nodelay;
+    serve_io(
+        async move || {
+            loop {
+                let (stream, peer) = listener.accept().await?;
+                if let Err(error) = stream.set_nodelay(nodelay) {
+                    tracing::debug!(?peer, %error, "could not configure HTTP connection");
+                    continue;
+                }
+                return Ok((stream, Some(peer), make_service(peer)));
+            }
+        },
+        shutdown,
+        config,
+    )
+    .await
+}
+
+/// Serve the same HTTP services on a caller-bound Unix socket. The caller owns
+/// socket permissions and cleanup. Requests carry no TCP `PeerAddr`.
+#[cfg(unix)]
+pub async fn serve_unix<M, S, B, F>(
+    listener: tokio::net::UnixListener,
+    make_service: M,
+    shutdown: F,
+    config: Config,
+) -> io::Result<()>
+where
+    M: Fn(tokio::net::unix::SocketAddr) -> S + Send + Sync + 'static,
+    S: Service<Request<Incoming>, Response = Response<B>> + Send + 'static,
+    S::Future: Send,
+    S::Error: Into<BoxError>,
+    B: Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<BoxError>,
+    F: Future<Output = ()>,
+{
+    serve_io(
+        async move || {
+            let (stream, peer) = listener.accept().await?;
+            Ok((stream, None, make_service(peer)))
+        },
+        shutdown,
+        config,
+    )
+    .await
+}
+
+async fn serve_io<I, S, B, F>(
+    accept: impl AsyncFn() -> io::Result<(I, Option<SocketAddr>, S)>,
+    shutdown: F,
+    config: Config,
+) -> io::Result<()>
+where
+    I: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    S: Service<Request<Incoming>, Response = Response<B>> + Send + 'static,
+    S::Future: Send,
+    S::Error: Into<BoxError>,
+    B: Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<BoxError>,
+    F: Future<Output = ()>,
+{
     config.validate()?;
     let limit = Arc::new(Semaphore::new(config.max_connections));
     let (drain, draining) = watch::channel(false);
@@ -102,11 +163,9 @@ where
     let result = loop {
         tokio::select! {
             _ = &mut shutdown => break Ok(()),
-            accepted = listener.accept() => {
-                let (stream, peer) = match accepted { Ok(pair) => pair, Err(e) => break Err(e) };
+            accepted = accept() => {
+                let (stream, peer, service) = match accepted { Ok(pair) => pair, Err(e) => break Err(e) };
                 let Ok(permit) = limit.clone().try_acquire_owned() else { continue; };
-                if let Err(error) = stream.set_nodelay(config.tcp_nodelay) { tracing::debug!(%peer, %error, "could not configure HTTP connection"); continue; }
-                let service = make_service(peer);
                 let mut draining = draining.clone();
                 let mut cancelled = cancelled.clone();
                 let io = ManagedIo { stopped: false, stream, _permit: permit, cancelled: Box::pin(async move { let _ = cancelled.changed().await; }) };
@@ -114,7 +173,7 @@ where
                     let upgrades = UpgradeTasks::default();
                     let request_upgrades = upgrades.clone();
                     let service = service_fn(move |mut request: Request<Incoming>| {
-                        request.extensions_mut().insert(PeerAddr(peer));
+                        if let Some(addr)=peer { request.extensions_mut().insert(PeerAddr(addr)); }
                         request.extensions_mut().insert(request_upgrades.clone());
                         service.call(request)
                     });
@@ -126,8 +185,8 @@ where
                         result = &mut connection => result,
                         _ = draining.changed() => { connection.as_mut().graceful_shutdown(); connection.await }
                     };
-                    if let Err(error) = result { tracing::debug!(%peer, %error, "HTTP connection closed"); }
-                    if let Err(error) = upgrades.finish().await { tracing::debug!(%peer, %error, "protocol task failed"); }
+                    if let Err(error) = result { tracing::debug!(?peer, %error, "HTTP connection closed"); }
+                    if let Err(error) = upgrades.finish().await { tracing::debug!(?peer, %error, "protocol task failed"); }
                 });
             }
             Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
@@ -135,7 +194,7 @@ where
             }
         }
     };
-    drop(listener);
+    drop(accept);
     let _ = drain.send(true);
     // Detached protocol tasks still own ManagedIo and therefore its permit.
     let drained = tokio::time::timeout(config.shutdown_grace, async {
@@ -151,13 +210,13 @@ where
     result
 }
 
-struct ManagedIo {
+struct ManagedIo<I> {
     stopped: bool,
-    stream: TcpStream,
+    stream: I,
     _permit: OwnedSemaphorePermit,
     cancelled: Pin<Box<dyn Future<Output = ()> + Send>>,
 }
-impl ManagedIo {
+impl<I> ManagedIo<I> {
     fn is_cancelled(&mut self, cx: &mut Context<'_>) -> bool {
         if !self.stopped {
             self.stopped = self.cancelled.as_mut().poll(cx).is_ready();
@@ -165,7 +224,7 @@ impl ManagedIo {
         self.stopped
     }
 }
-impl AsyncRead for ManagedIo {
+impl<I: AsyncRead + Unpin> AsyncRead for ManagedIo<I> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -177,7 +236,7 @@ impl AsyncRead for ManagedIo {
         Pin::new(&mut self.stream).poll_read(cx, buf)
     }
 }
-impl AsyncWrite for ManagedIo {
+impl<I: AsyncWrite + Unpin> AsyncWrite for ManagedIo<I> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
