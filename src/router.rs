@@ -63,7 +63,26 @@ impl<A: Send + Sync + 'static> Router<A> {
                     descriptor: *descriptor,
                 }),
         );
-        self.handlers.push(Box::new(handler));
+        self.handlers.push(Box::new(Custom(handler)));
+    }
+
+    /// Register a macro endpoint directly at the router's existing boxing boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn function<S: Send + Sync + 'static>(
+        descriptor: RouteDescriptor,
+        state: S,
+        dispatch: Dispatch<S, A>,
+    ) -> Self {
+        Self {
+            handlers: vec![Box::new(Function { state, dispatch })],
+            routes: vec![RegisteredRoute {
+                handler: 0,
+                endpoint: 0,
+                descriptor,
+            }],
+            ..Self::default()
+        }
     }
 
     fn index(&self) -> &RouteIndex {
@@ -199,15 +218,19 @@ trait ErasedHandler<A: Send + Sync + 'static>: Send + Sync {
     ) -> ResponseFuture<'a>;
 }
 
-impl<A: Send + Sync + 'static, H: Handler<A>> ErasedHandler<A> for H {
+// Only hand-written handlers need dynamic route discovery. Function APIs
+// supply their descriptor once, when the registry is built.
+struct Custom<H>(H);
+
+impl<A: Send + Sync + 'static, H: Handler<A>> ErasedHandler<A> for Custom<H> {
     fn route_priority(&self, path: &str, method: &str) -> Option<usize> {
-        Handler::route_priority(self, path, method)
+        Handler::route_priority(&self.0, path, method)
     }
     fn route_metrics(&self, path: &str, method: &str) -> Option<(usize, ApiMetrics)> {
-        Handler::route_metrics(self, path, method)
+        Handler::route_metrics(&self.0, path, method)
     }
     fn route_methods(&self, path: &str) -> u16 {
-        Handler::route_methods(self, path)
+        Handler::route_methods(&self.0, path)
     }
     fn call<'a>(
         &'a self,
@@ -217,10 +240,48 @@ impl<A: Send + Sync + 'static, H: Handler<A>> ErasedHandler<A> for H {
     ) -> ResponseFuture<'a> {
         match route {
             Some((endpoint, captures)) => {
-                Box::pin(self.call_route(request, authenticator, endpoint, captures))
+                Box::pin(
+                    self.0
+                        .call_route(request, authenticator, endpoint, captures),
+                )
             }
-            None => Box::pin(Handler::call(self, request, authenticator)),
+            None => Box::pin(Handler::call(&self.0, request, authenticator)),
         }
+    }
+}
+
+// All endpoints in one registry share a state type and one handler vtable.
+// The macro supplies a non-capturing function for each route.
+type Dispatch<S, A> = for<'a> fn(&'a S, Request<'a>, &'a A, RouteMatch<'a>) -> ResponseFuture<'a>;
+
+struct Function<S, A> {
+    state: S,
+    dispatch: Dispatch<S, A>,
+}
+
+impl<A, S> ErasedHandler<A> for Function<S, A>
+where
+    A: Send + Sync + 'static,
+    S: Send + Sync + 'static,
+{
+    fn route_priority(&self, _: &str, _: &str) -> Option<usize> {
+        None
+    }
+    fn route_metrics(&self, _: &str, _: &str) -> Option<(usize, ApiMetrics)> {
+        None
+    }
+    fn route_methods(&self, _: &str) -> u16 {
+        0
+    }
+
+    fn call<'a>(
+        &'a self,
+        request: Request<'a>,
+        authenticator: &'a A,
+        route: Option<(usize, RouteMatch<'a>)>,
+    ) -> ResponseFuture<'a> {
+        let (_, captures) = route.expect("registered functions always have a route descriptor");
+        (self.dispatch)(&self.state, request, authenticator, captures)
     }
 }
 

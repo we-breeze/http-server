@@ -7,7 +7,6 @@ use syn::{Attribute, FnArg, Ident, ItemFn, LitBool, LitStr, Pat, ReturnType, Tok
 mod function;
 mod generate;
 pub(crate) use function::expand_function;
-use generate::{expand_dispatch, expand_group};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Codec {
@@ -156,13 +155,11 @@ enum ResultKind {
     Result,
 }
 
-#[allow(clippy::too_many_lines)]
 fn expand_adapter(
     registry: &syn::Path,
     input: &ItemFn,
     route: &RouteArguments,
     method: &'static str,
-    adapter: &Ident,
     callable: &Ident,
 ) -> syn::Result<TokenStream2> {
     if route.consumes.unwrap_or(Codec::Json) != Codec::Json
@@ -175,181 +172,42 @@ fn expand_adapter(
     }
     let mut endpoint = parse_endpoint(method, input, route)?;
     endpoint.handler = callable.clone();
-    let groups = [RouteGroup {
-        specificity: endpoint
-            .path
-            .split('/')
-            .filter(|segment| !segment.starts_with(':') && !segment.starts_with('*'))
-            .count(),
-        path: endpoint.path.clone(),
-        endpoints: vec![endpoint],
-    }];
     let server = server_crate_path();
-    let self_ty = adapter;
-    let route_groups = groups.iter().map(|group| expand_group(group, &server));
-    let route_metadata = groups.iter().map(|group| {
-        let path = &group.path;
-        let methods = group.endpoints.iter().map(|endpoint| endpoint.method);
-        let priority = if path.split('/').any(|segment| segment.starts_with('*')) { 0 } else { 1 << 24 }
-            + group.specificity * 1024 + path.split('/').count();
-        quote! {
-            if [#(#methods),*].contains(&method) && #server::__private::match_route(path, #path).is_some() {
-                return Some(#priority);
-            }
-        }
-    });
-    let dispatch_arms = groups
-        .iter()
-        .enumerate()
-        .map(|(id, group)| expand_dispatch(group, id, &server));
-    let descriptors: Vec<_> = groups
-        .iter()
-        .map(|group| {
-            let path = &group.path;
-            let methods = group
-                .endpoints
-                .iter()
-                .fold(0u16, |bits, endpoint| bits | method_bit(endpoint.method));
-            let api_log_methods = group
-                .endpoints
-                .iter()
-                .filter(|endpoint| endpoint.api_log)
-                .fold(0u16, |bits, endpoint| bits | method_bit(endpoint.method));
-            let priority = if path.split('/').any(|segment| segment.starts_with('*')) {
-                0
-            } else {
-                1 << 24
-            } + group.specificity * 1024
-                + path.split('/').count();
-            quote! {
-                #server::__private::RouteDescriptor {
-                    path: #path,
-                    methods: #methods,
-                    api_log_methods: #api_log_methods,
-                    priority: #priority,
-                    metrics: || {
-                        static METRICS: ::std::sync::LazyLock<#server::ApiMetrics> =
-                            ::std::sync::LazyLock::new(|| #server::ApiMetrics::new(#path));
-                        METRICS.clone()
-                    },
-                    program: None,
-                }
-            }
-        })
-        .collect();
-    let metric_metadata = groups.iter().map(|group| {
-        let path = &group.path;
-        let methods = group.endpoints.iter().map(|endpoint| endpoint.method);
-        let priority = if path.split('/').any(|segment| segment.starts_with('*')) {
-            0
-        } else {
-            1 << 24
-        } + group.specificity * 1024
-            + path.split('/').count();
-        quote! {
-            if #server::__private::match_route(path, #path).is_some() {
+    let path = &endpoint.path;
+    let methods = method_bit(endpoint.method);
+    let api_log_methods = if endpoint.api_log { methods } else { 0 };
+    let specificity = path
+        .split('/')
+        .filter(|segment| !segment.starts_with(':') && !segment.starts_with('*'))
+        .count();
+    let priority = if path.split('/').any(|segment| segment.starts_with('*')) {
+        0
+    } else {
+        1 << 24
+    } + specificity * 1024
+        + path.split('/').count();
+    let descriptor = quote! {
+        #server::__private::RouteDescriptor {
+            path: #path,
+            methods: #methods,
+            api_log_methods: #api_log_methods,
+            priority: #priority,
+            metrics: || {
                 static METRICS: ::std::sync::LazyLock<#server::ApiMetrics> =
                     ::std::sync::LazyLock::new(|| #server::ApiMetrics::new(#path));
-                let candidate = (#priority, METRICS.clone());
-                if [#(#methods),*].contains(&method) { return Some(candidate); }
-                if fallback.is_none() { fallback = Some(candidate); }
-            }
+                METRICS.clone()
+            },
+            program: None,
         }
-    });
-    let allowed_metadata = groups.iter().map(|group| {
-        let path = &group.path;
-        let methods = group
-            .endpoints
-            .iter()
-            .fold(0, |bits, endpoint| bits | method_bit(endpoint.method));
-        quote! {
-            if #server::__private::match_route(path, #path).is_some() { methods |= #methods; }
-        }
-    });
-    let principal = authentication_principal(&groups)?;
-    let mut generics = syn::Generics::default();
-    generics.params.push(syn::parse_quote!(__HttpAuthenticator));
-    let bounds = generics.make_where_clause();
-    bounds
-        .predicates
-        .push(syn::parse_quote!(#self_ty: Send + Sync + 'static));
-    if let Some(principal) = principal {
-        bounds
-            .predicates
-            .push(syn::parse_quote!(__HttpAuthenticator: #server::Authenticator<#principal>));
-    } else {
-        bounds
-            .predicates
-            .push(syn::parse_quote!(__HttpAuthenticator: Send + Sync + 'static));
-    }
-    let (impl_generics, _, where_clause) = generics.split_for_impl();
-    let handler_impl = quote! { impl #impl_generics #server::Handler<__HttpAuthenticator> for #self_ty #where_clause };
-    let registration =
-        crate::registry::registration(registry, adapter, &input.sig.ident, &server, &descriptors);
-
-    Ok(quote! {
-        #registration
-
-        #handler_impl {
-            fn routes(&self) -> &'static [#server::__private::RouteDescriptor] {
-                const ROUTES: &[#server::__private::RouteDescriptor] = &[#(#descriptors),*];
-                ROUTES
-            }
-
-            fn call_route<'a>(
-                &'a self,
-                __http_request: #server::Request<'a>,
-                __http_authenticator: &'a __HttpAuthenticator,
-                __http_route: usize,
-                __http_match: #server::__private::RouteMatch<'a>,
-            ) -> impl ::core::future::Future<Output = #server::Response> + Send + 'a {
-                async move {
-                    let __http_query = #server::__private::QueryParams::new(__http_request.query());
-                    match __http_route {
-                        #(#dispatch_arms,)*
-                        _ => {},
-                    }
-                    #server::__private::unmatched(0, __http_request.response_arena())
-                }
-            }
-
-            fn register_metrics(&self) {
-                // Handles are initialized by the route's LazyLock on first use.
-            }
-
-            fn route_metrics(&self, path: &str, method: &str) -> Option<(usize, #server::ApiMetrics)> {
-                let mut fallback = None;
-                #(#metric_metadata)*
-                fallback
-            }
-
-            fn route_priority(&self, path: &str, method: &str) -> Option<usize> {
-                #(#route_metadata)*
-                None
-            }
-
-            fn route_methods(&self, path: &str) -> u16 {
-                let mut methods = 0;
-                #(#allowed_metadata)*
-                methods
-            }
-
-            fn call<'a>(
-                &'a self,
-                __http_request: #server::Request<'a>,
-                __http_authenticator: &'a __HttpAuthenticator,
-            ) -> impl ::core::future::Future<Output = #server::Response> + Send + 'a {
-                async move {
-                    let __http_method = __http_request.method();
-                    let __http_path = __http_request.path();
-                    let __http_query = #server::__private::QueryParams::new(__http_request.query());
-                    let mut __http_allow = 0;
-                    #(#route_groups)*
-                    #server::__private::unmatched(__http_allow, __http_request.response_arena())
-                }
-            }
-        }
-    })
+    };
+    let dispatch = generate::expand_dispatch(&endpoint, &server);
+    Ok(crate::registry::registration(
+        registry,
+        &input.sig.ident,
+        &server,
+        &descriptor,
+        &dispatch,
+    ))
 }
 
 fn route_attribute(attributes: &[Attribute]) -> Option<(&'static str, usize)> {
@@ -625,37 +483,6 @@ fn validate_access(
         }
         (Access::Public, None) => Ok(()),
     }
-}
-
-fn authentication_principal(groups: &[RouteGroup]) -> syn::Result<Option<Type>> {
-    let mut principal = None;
-    let mut principal_key = None;
-    for endpoint in groups.iter().flat_map(|group| &group.endpoints) {
-        for parameter in &endpoint.parameters {
-            if !matches!(parameter.source, ParameterSource::Auth) {
-                continue;
-            }
-            let candidate = option_inner(&parameter.ty).unwrap_or_else(|| parameter.ty.clone());
-            let candidate_key = quote!(#candidate).to_string();
-            if let Some(existing) = &principal_key
-                && existing != &candidate_key
-            {
-                return Err(syn::Error::new_spanned(
-                    &parameter.ty,
-                    "an HTTP API function may inject only one authenticated principal type",
-                ));
-            }
-            principal_key = Some(candidate_key);
-            principal = Some(candidate);
-        }
-    }
-    Ok(principal)
-}
-
-struct RouteGroup {
-    path: String,
-    specificity: usize,
-    endpoints: Vec<Endpoint>,
 }
 
 fn result_kind(output: &ReturnType) -> syn::Result<ResultKind> {

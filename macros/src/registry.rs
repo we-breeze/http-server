@@ -185,26 +185,26 @@ pub(crate) fn collect(input: TokenStream) -> TokenStream {
 
 pub(crate) fn registration(
     registry: &Path,
-    adapter: &Ident,
     function: &Ident,
     server: &TokenStream2,
-    descriptors: &[TokenStream2],
+    descriptor: &TokenStream2,
+    dispatch: &TokenStream2,
 ) -> TokenStream2 {
     quote! {
-        const _: () = {
-            #server::__private::inventory::submit! {
-                #registry::Entry(#server::__private::ApiRegistration {
-                    name: concat!(module_path!(), "::", stringify!(#function)),
-                    routes: || {
-                        const ROUTES: &[#server::__private::RouteDescriptor] = &[#(#descriptors),*];
-                        ROUTES
+        const __HTTP_ROUTE: #server::__private::RouteDescriptor = #descriptor;
+        #server::__private::inventory::submit! {
+            #registry::Entry(#server::__private::ApiRegistration {
+                name: concat!(module_path!(), "::", stringify!(#function)),
+                routes: || &[__HTTP_ROUTE],
+                build: |state| #server::Router::<#registry::Auth>::function(
+                    __HTTP_ROUTE,
+                    ::std::sync::Arc::clone(state),
+                    |__http_dependencies, __http_request, __http_authenticator, __http_match| {
+                        ::std::boxed::Box::pin(async move { #dispatch })
                     },
-                    build: |state| #server::Router::<#registry::Auth>::new(
-                        #adapter { __http_dependencies: ::std::sync::Arc::clone(state) }
-                    ),
-                })
-            }
-        };
+                ),
+            })
+        }
     }
 }
 

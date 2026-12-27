@@ -1,51 +1,20 @@
 use super::{
-    Access, Endpoint, LitStr, Parameter, ParameterSource, ResultKind, RouteGroup, TokenStream2,
-    method_bit, quote,
+    Access, Endpoint, LitStr, Parameter, ParameterSource, ResultKind, TokenStream2, quote,
 };
 
-pub(super) fn expand_group(group: &RouteGroup, server: &TokenStream2) -> TokenStream2 {
-    let path = LitStr::new(&group.path, proc_macro2::Span::call_site());
-    let methods = group
-        .endpoints
+pub(super) fn expand_dispatch(endpoint: &Endpoint, server: &TokenStream2) -> TokenStream2 {
+    let method = endpoint.method;
+    let bindings = endpoint
+        .parameters
         .iter()
-        .fold(0, |bits, endpoint| bits | method_bit(endpoint.method));
-    let method_arms = method_arms(group, server);
-    quote! {
-        if let Some(__http_match) = #server::__private::match_route(__http_path, #path) {
-            __http_allow |= #methods;
-            match __http_method {
-                #(#method_arms,)*
-                _ => {},
-            }
-        }
-    }
-}
-
-pub(super) fn expand_dispatch(
-    group: &RouteGroup,
-    id: usize,
-    server: &TokenStream2,
-) -> TokenStream2 {
-    let arms = method_arms(group, server);
-    quote! {
-        #id => match __http_request.method() {
-            #(#arms,)*
-            _ => {},
-        }
-    }
-}
-
-fn method_arms(group: &RouteGroup, server: &TokenStream2) -> Vec<TokenStream2> {
-    group.endpoints.iter().map(|endpoint| {
-        let method = LitStr::new(endpoint.method, proc_macro2::Span::call_site());
-        let bindings = endpoint
-            .parameters
-            .iter()
-            .map(|parameter| expand_parameter(parameter, server));
-        let arguments = endpoint.parameters.iter().map(|parameter| &parameter.binding);
-        let handler = &endpoint.handler;
-        let authentication = expand_authentication(endpoint, server);
-        let content_type_check = endpoint.has_json_body.then(|| {
+        .map(|parameter| expand_parameter(parameter, server));
+    let arguments = endpoint
+        .parameters
+        .iter()
+        .map(|parameter| &parameter.binding);
+    let handler = &endpoint.handler;
+    let authentication = expand_authentication(endpoint, server);
+    let content_type_check = endpoint.has_json_body.then(|| {
             quote! {
                 if !#server::__private::is_json_content_type(
                     __http_request.header("content-type"),
@@ -54,24 +23,26 @@ fn method_arms(group: &RouteGroup, server: &TokenStream2) -> Vec<TokenStream2> {
                 }
             }
         });
-        let response = match endpoint.result {
-            ResultKind::Value => quote! {
-                #server::__private::response(#handler(#(#arguments),*).await, __http_request.response_arena())
-            },
-            ResultKind::Result => quote! {
-                #server::__private::result_response(#handler(#(#arguments),*).await, __http_request.response_arena())
-            },
-        };
-        quote! {
-            #method => {
-                #authentication
-                #content_type_check
-                #(#bindings)*
-                return #response;
-            }
+    let response = match endpoint.result {
+        ResultKind::Value => quote! {
+            #server::__private::response(#handler(#(#arguments),*).await, __http_request.response_arena())
+        },
+        ResultKind::Result => quote! {
+            #server::__private::result_response(#handler(#(#arguments),*).await, __http_request.response_arena())
+        },
+    };
+    quote! {
+        if __http_request.method() != #method {
+            return #server::__private::unmatched(0, __http_request.response_arena());
         }
-    }).collect()
+        let __http_query = #server::__private::QueryParams::new(__http_request.query());
+        #authentication
+        #content_type_check
+        #(#bindings)*
+        #response
+    }
 }
+
 fn expand_authentication(endpoint: &Endpoint, server: &TokenStream2) -> TokenStream2 {
     let authentication_parameter = endpoint
         .parameters
@@ -143,11 +114,11 @@ fn expand_parameter(parameter: &Parameter, server: &TokenStream2) -> TokenStream
         ParameterSource::Request => quote! { let #ident: #ty = __http_request; },
         ParameterSource::Injected(dependency) => {
             if matches!(ty, syn::Type::Reference(_)) {
-                quote! { let #ident: #ty = &self.__http_dependencies.#dependency; }
+                quote! { let #ident: #ty = &__http_dependencies.#dependency; }
             } else {
                 quote! {
                     let #ident: #ty = <#ty as #server::ContextBinding<'_, _>>::bind(
-                        &self.__http_dependencies.#dependency,
+                        &__http_dependencies.#dependency,
                         __http_request.context(),
                     );
                 }

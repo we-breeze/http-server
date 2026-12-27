@@ -40,7 +40,6 @@ fn expand(
         .clone()
         .unwrap_or_else(|| crate::registry::group_path(syn::parse_quote!(http_apis)));
     let name = &input.sig.ident;
-    let adapter = format_ident!("__HttpEndpoint_{}", name);
     let mut call_arguments = Vec::new();
     for argument in &input.sig.inputs {
         let FnArg::Typed(argument) = argument else {
@@ -67,7 +66,7 @@ fn expand(
     while call_arguments.contains(&alias) {
         alias = format_ident!("{}_", alias);
     }
-    let expanded = expand_adapter(&registry, &input, &route, method, &adapter, &alias)?;
+    let expanded = expand_adapter(&registry, &input, &route, method, &alias)?;
     for argument in &mut input.sig.inputs {
         if let FnArg::Typed(argument) = argument {
             argument.attrs.retain(|attr| {
@@ -94,11 +93,6 @@ fn expand(
         #(#cfg)*
         const _: () = {
             use self::#name as #alias;
-            #[allow(non_camel_case_types)]
-            struct #adapter {
-                __http_dependencies: #registry::State,
-            }
-
             #expanded
         };
     })
